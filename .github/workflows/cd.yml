@@ -6,7 +6,11 @@ name: CD
 # deploys that same artifact (role <env>-<app>-github-deploy) in the GitHub
 # Environment <env>, one deploy per environment at a time.
 # Callers must grant `contents: read` and `id-token: write`, create the
-# GitHub Environment <env>, and provide three local composite actions:
+# GitHub Environment <env>, and set workflow-level
+# `concurrency: { group: cd-<env>, cancel-in-progress: false }` so whole runs
+# queue in trigger order (the deploy job's own group alone cannot stop an
+# older run from deploying after a newer one). They must also provide three
+# local composite actions:
 # - ./.github/actions/ci: repo-specific checks (same as CI).
 # - ./.github/actions/build: declares inputs `app`, `env` and `cdk-directory`,
 #   and synthesizes the app into <cdk-directory>/cdk.out.
