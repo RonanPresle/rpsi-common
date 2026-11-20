@@ -1,8 +1,10 @@
 name: CD
 
 # Reusable: builds the CDK app once and uploads <cdk-directory>/cdk.out as
-# the `cdk-out-<env>` artifact.
-# Callers must grant `contents: read` and provide two local composite actions:
+# the `cdk-out-<env>` artifact, then diffs it against the environment and
+# writes the result to the run summary (role <env>-<app>-github-diff).
+# Callers must grant `contents: read` and `id-token: write`, and provide two
+# local composite actions:
 # - ./.github/actions/ci: repo-specific checks (same as CI).
 # - ./.github/actions/build: declares inputs `app`, `env` and `cdk-directory`,
 #   and synthesizes the app into <cdk-directory>/cdk.out.
@@ -20,6 +22,16 @@ on:
         description: CDK app directory, relative to the repo root.
         type: string
         default: infra
+      aws-account-id:
+        type: string
+        default: '288497659558'
+      aws-region:
+        type: string
+        default: ca-central-1
+      cdk-args:
+        description: Extra arguments appended to `-c env=<env>` for the diff.
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -61,3 +73,20 @@ jobs:
           if-no-files-found: error
           # Asset bundles may contain dotfiles (e.g. .well-known/); deploy must get the exact build.
           include-hidden-files: true
+
+  # Fails the run on a diff error (synth, auth); changes alone never fail it.
+  diff:
+    needs: build
+    permissions:
+      contents: read
+      id-token: write
+    uses: RonanPresle/rpsi-common/.github/workflows/cdk-diff.yml@main
+    with:
+      app: ${{ inputs.app }}
+      env: ${{ inputs.env }}
+      aws-account-id: ${{ inputs.aws-account-id }}
+      aws-region: ${{ inputs.aws-region }}
+      cdk-directory: ${{ inputs.cdk-directory }}
+      cdk-args: ${{ inputs.cdk-args }}
+      output: summary
+      cdk-out-artifact: cdk-out-${{ inputs.env }}
