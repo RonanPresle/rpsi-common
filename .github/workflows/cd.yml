@@ -1,0 +1,63 @@
+name: CD
+
+# Reusable: builds the CDK app once and uploads <cdk-directory>/cdk.out as
+# the `cdk-out-<env>` artifact.
+# Callers must grant `contents: read` and provide two local composite actions:
+# - ./.github/actions/ci: repo-specific checks (same as CI).
+# - ./.github/actions/build: declares inputs `app`, `env` and `cdk-directory`,
+#   and synthesizes the app into <cdk-directory>/cdk.out.
+on:
+  workflow_call:
+    inputs:
+      app:
+        description: Caller app name.
+        type: string
+        required: true
+      env:
+        type: string
+        default: dev
+      cdk-directory:
+        description: CDK app directory, relative to the repo root.
+        type: string
+        default: infra
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
+        with:
+          package_json_file: package.json
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+
+      - run: pnpm install --frozen-lockfile
+
+      # Repo-specific checks, defined by the caller.
+      - uses: ./.github/actions/ci
+
+      # Repo-specific synth, defined by the caller.
+      - uses: ./.github/actions/build
+        with:
+          app: ${{ inputs.app }}
+          env: ${{ inputs.env }}
+          cdk-directory: ${{ inputs.cdk-directory }}
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: cdk-out-${{ inputs.env }}
+          path: ${{ inputs.cdk-directory }}/cdk.out
+          if-no-files-found: error
+          # Asset bundles may contain dotfiles (e.g. .well-known/); deploy must get the exact build.
+          include-hidden-files: true
