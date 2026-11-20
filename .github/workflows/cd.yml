@@ -59,3 +59,5 @@ jobs:
           name: cdk-out-${{ inputs.env }}
           path: ${{ inputs.cdk-directory }}/cdk.out
           if-no-files-found: error
+          # Asset bundles may contain dotfiles (e.g. .well-known/); deploy must get the exact build.
+          include-hidden-files: true
