@@ -45,7 +45,7 @@ jobs:
   diff:
     # Comment mode: fork and Dependabot PRs get no OIDC token; skip them.
     if: >-
-      inputs.output == 'summary' ||
+      inputs.output != 'comment' ||
       (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ubuntu-latest
     # Comment mode: one diff per PR and env at a time, so parallel runs neither duplicate nor overwrite the comment.
@@ -103,6 +103,7 @@ jobs:
 
       # Also runs when the diff fails, so the output never shows a stale diff.
       - name: Render diff
+        id: render
         if: success() || (failure() && steps.diff.outcome == 'failure')
         env:
           DIFF_OUTCOME: ${{ steps.diff.outcome }}
@@ -133,11 +134,11 @@ jobs:
           } > "$RUNNER_TEMP/body.md"
 
       - name: Write job summary
-        if: inputs.output == 'summary' && (success() || (failure() && steps.diff.outcome == 'failure'))
+        if: "!cancelled() && steps.render.outcome == 'success' && inputs.output == 'summary'"
         run: cat "$RUNNER_TEMP/body.md" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Post sticky comment
-        if: inputs.output == 'comment' && (success() || (failure() && steps.diff.outcome == 'failure'))
+        if: "!cancelled() && steps.render.outcome == 'success' && inputs.output == 'comment'"
         env:
           GH_TOKEN: ${{ github.token }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
