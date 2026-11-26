@@ -1,5 +1,8 @@
 name: CI
 
+# Reusable: checks out the caller repo, installs pnpm/Node/deps, runs
+# `./.github/actions/ci`, and optionally uploads `<cdk-directory>/cdk.out`
+# as an artifact (e.g. for `cdk-diff.yml`).
 on:
   workflow_call:
     inputs:
@@ -52,5 +55,6 @@ jobs:
           name: ${{ inputs.cdk-out-artifact }}
           path: ${{ inputs.cdk-directory }}/cdk.out
           if-no-files-found: error
+          retention-days: 1
           # Asset bundles may contain dotfiles (e.g. .well-known/); the diff must see the exact build.
           include-hidden-files: true
