@@ -1,5 +1,8 @@
 name: CI
 
+# Reusable: checks out the caller repo, installs pnpm/Node/deps, runs
+# `./.github/actions/ci`, and optionally uploads `<cdk-directory>/cdk.out`
+# as an artifact (e.g. for `cdk-diff.yml`).
 on:
   workflow_call:
     inputs:
@@ -7,6 +10,14 @@ on:
         description: Directory holding package.json, pnpm-lock.yaml and .nvmrc.
         type: string
         default: .
+      cdk-out-artifact:
+        description: When set, uploads <cdk-directory>/cdk.out under this artifact name (e.g. for cdk-diff.yml).
+        type: string
+        default: ''
+      cdk-directory:
+        description: CDK app directory, relative to the repo root.
+        type: string
+        default: infra
 
 permissions:
   contents: read
@@ -36,3 +47,14 @@ jobs:
 
       # Repo-specific checks, defined by the caller.
       - uses: ./.github/actions/ci
+
+      # The caller's ci action must synth into <cdk-directory>/cdk.out.
+      - if: inputs.cdk-out-artifact != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ inputs.cdk-out-artifact }}
+          path: ${{ inputs.cdk-directory }}/cdk.out
+          if-no-files-found: error
+          retention-days: 1
+          # Asset bundles may contain dotfiles (e.g. .well-known/); the diff must see the exact build.
+          include-hidden-files: true
