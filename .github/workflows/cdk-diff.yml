@@ -1,7 +1,11 @@
 name: cdk diff
 
-# Reusable: runs `cdk diff` and posts it as a sticky PR comment (output: comment)
-# or writes it to the job summary (output: summary).
+# Reusable: runs the pinned `cdk diff` CLI on a synthesized cdk.out artifact and
+# posts it as a sticky PR comment (output: comment) or writes it to the job
+# summary (output: summary). The credentialed job checks out nothing, installs
+# no dependencies and runs no PR code: it only downloads the artifact. Any
+# artifact works, so a caller can diff a second app (e.g. an admin app) by
+# calling this workflow again with its own artifact.
 # Callers must grant `contents: read` and `id-token: write`, plus
 # `pull-requests: write` for output: comment.
 on:
@@ -21,7 +25,7 @@ on:
         type: string
         default: ca-central-1
       cdk-directory:
-        description: CDK app directory.
+        description: Ignored; kept so existing callers still validate.
         type: string
         default: infra
       cdk-args:
@@ -37,9 +41,9 @@ on:
         type: string
         default: comment
       cdk-out-artifact:
-        description: Artifact holding a synthesized cdk.out; when set, diffs it with `--app cdk.out`.
+        description: Artifact holding a synthesized cdk.out, diffed with `--app cdk.out`.
         type: string
-        default: ''
+        required: true
 
 jobs:
   diff:
@@ -61,27 +65,12 @@ jobs:
           echo "::error::Invalid output '$OUTPUT': expected comment or summary."
           exit 1
 
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
+      - uses: RonanPresle/rpsi-common/.github/actions/cdk-cli@main
 
-      - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
-        with:
-          package_json_file: package.json
-
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version-file: .nvmrc
-          cache: pnpm
-          cache-dependency-path: pnpm-lock.yaml
-
-      - run: pnpm install --frozen-lockfile
-
-      - if: inputs.cdk-out-artifact != ''
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: ${{ inputs.cdk-out-artifact }}
-          path: ${{ inputs.cdk-directory }}/cdk.out
+          path: cdk.out
 
       - uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
         with:
@@ -90,16 +79,14 @@ jobs:
 
       - name: cdk diff
         id: diff
-        working-directory: ${{ inputs.cdk-directory }}
         env:
           CDK_ENV: ${{ inputs.env }}
           CDK_ARGS: ${{ inputs.cdk-args }}
-          APP_ARGS: ${{ inputs.cdk-out-artifact != '' && '--app cdk.out' || '' }}
         run: |
           set -o pipefail -o noglob
-          # CDK_ARGS and APP_ARGS are unquoted on purpose so they split into several arguments.
+          # CDK_ARGS is unquoted on purpose so it splits into several arguments.
           # shellcheck disable=SC2086
-          pnpm exec cdk diff --method=template $APP_ARGS -c "env=$CDK_ENV" $CDK_ARGS 2>&1 | tee "$RUNNER_TEMP/diff.txt"
+          cdk diff --method=template --app cdk.out -c "env=$CDK_ENV" $CDK_ARGS 2>&1 | tee "$RUNNER_TEMP/diff.txt"
 
       # Also runs when the diff fails, so the output never shows a stale diff.
       - name: Render diff

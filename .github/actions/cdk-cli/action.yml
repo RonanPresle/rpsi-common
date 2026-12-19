@@ -1,0 +1,13 @@
+name: CDK CLI
+description: Installs Node and the pinned aws-cdk CLI. The only place the CLI version is set.
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      with:
+        node-version: 22
+
+    # Pinned here and nowhere else; Dependabot does not track it, so bump it by hand.
+    - run: npm install --global aws-cdk@2.1151.0
+      shell: bash
