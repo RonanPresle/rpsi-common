@@ -1,0 +1,89 @@
+name: Preview sweep
+
+# Reusable: deletes the preview stacks `pr-<n>-<app>` whose pull request is
+# closed, including ones stuck in DELETE_FAILED (the delete is retried). Open
+# pull requests get no TTL. Call it from the consumer's `main` on a daily
+# `schedule` (06:00 UTC) and on `workflow_dispatch`; see the README.
+#
+# The job declares no environment and runs only rpsi-common steps, with no
+# checkout. Its OIDC `sub` is
+# repo:<owner>@<id>/<repo>@<id>:ref:refs/heads/main:ref:refs/heads/main:job_workflow_ref:RonanPresle/rpsi-common/.github/workflows/preview-sweep.yml@refs/heads/main
+# which the role preview-<app>-github-teardown trusts. The job must stay in
+# this file, because job_workflow_ref names it.
+#
+# Callers must grant `contents: read`, `pull-requests: read` and
+# `id-token: write`.
+on:
+  workflow_call:
+    inputs:
+      app:
+        description: Caller repo name; the role is preview-<app>-github-teardown.
+        type: string
+        required: true
+      aws-account-id:
+        type: string
+        default: '288497659558'
+      aws-region:
+        type: string
+        default: ca-central-1
+
+permissions:
+  contents: read
+
+jobs:
+  sweep:
+    # The teardown role only trusts main.
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+      id-token: write
+    # One sweep at a time per repo.
+    concurrency:
+      group: preview-sweep-${{ inputs.app }}
+      cancel-in-progress: false
+    steps:
+      - uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+        with:
+          role-to-assume: arn:aws:iam::${{ inputs.aws-account-id }}:role/preview-${{ inputs.app }}-github-teardown
+          aws-region: ${{ inputs.aws-region }}
+
+      - name: Delete stacks of closed pull requests
+        env:
+          GH_TOKEN: ${{ github.token }}
+          APP: ${{ inputs.app }}
+          # DeleteStack is denied unless it passes the exec role.
+          EXEC_ROLE_ARN: arn:aws:iam::${{ inputs.aws-account-id }}:role/preview-${{ inputs.app }}-cfn-exec
+        run: |
+          set -euo pipefail
+          # Every status but DELETE_COMPLETE (not listed) and DELETE_IN_PROGRESS (already going).
+          statuses='CREATE_IN_PROGRESS CREATE_FAILED CREATE_COMPLETE ROLLBACK_IN_PROGRESS ROLLBACK_FAILED ROLLBACK_COMPLETE DELETE_FAILED UPDATE_IN_PROGRESS UPDATE_COMPLETE_CLEANUP_IN_PROGRESS UPDATE_COMPLETE UPDATE_FAILED UPDATE_ROLLBACK_IN_PROGRESS UPDATE_ROLLBACK_FAILED UPDATE_ROLLBACK_COMPLETE_CLEANUP_IN_PROGRESS UPDATE_ROLLBACK_COMPLETE REVIEW_IN_PROGRESS IMPORT_IN_PROGRESS IMPORT_COMPLETE IMPORT_ROLLBACK_IN_PROGRESS IMPORT_ROLLBACK_FAILED IMPORT_ROLLBACK_COMPLETE'
+          # shellcheck disable=SC2086
+          aws cloudformation list-stacks --stack-status-filter $statuses \
+            --query 'StackSummaries[].StackName' --output text | tr '\t' '\n' > "$RUNNER_TEMP/stacks.txt"
+
+          deleted=()
+          # Exact name only: IAM's `*` also matches `pr-7-x-<app>`, which is not ours.
+          while read -r stack; do
+            [[ "$stack" =~ ^pr-([0-9]+)-${APP}$ ]] || continue
+            pr="${BASH_REMATCH[1]}"
+            if ! state=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$pr" --jq .state); then
+              echo "::warning::Skip $stack: could not read PR #$pr."
+              continue
+            fi
+            if [ "$state" != 'closed' ]; then
+              echo "Keep $stack: PR #$pr is $state."
+              continue
+            fi
+            echo "Delete $stack: PR #$pr is closed."
+            aws cloudformation delete-stack --stack-name "$stack" --role-arn "$EXEC_ROLE_ARN"
+            deleted+=("$stack")
+          done < "$RUNNER_TEMP/stacks.txt"
+
+          # Wait for all of them; a stack that fails again fails the run.
+          failed=0
+          for stack in "${deleted[@]+"${deleted[@]}"}"; do
+            aws cloudformation wait stack-delete-complete --stack-name "$stack" || { echo "::error::$stack was not deleted."; failed=1; }
+          done
+          exit "$failed"
