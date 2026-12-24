@@ -1,0 +1,69 @@
+name: Preview destroy
+
+# Reusable: deletes the stack `pr-<n>-<app>` when its pull request closes. A
+# no-op if the stack doesn't exist. Call it from `main` on `pull_request`
+# `closed`; see the README for the caller contract.
+#
+# The job declares no environment and runs only rpsi-common steps, with no
+# checkout. Its OIDC `sub` ends in
+# pull_request:ref:refs/pull/<n>/merge:job_workflow_ref:RonanPresle/rpsi-common/.github/workflows/preview-destroy.yml@refs/heads/main
+# which the role preview-<app>-github-teardown trusts. The job must stay in
+# this file, because job_workflow_ref names it.
+#
+# Callers must grant `contents: read` and `id-token: write`, and must not set
+# a `concurrency` group named `preview-pr-<n>` (see preview-deploy.yml).
+on:
+  workflow_call:
+    inputs:
+      app:
+        description: Caller repo name; the role is preview-<app>-github-teardown.
+        type: string
+        required: true
+      aws-account-id:
+        type: string
+        default: '288497659558'
+      aws-region:
+        type: string
+        default: ca-central-1
+
+permissions:
+  contents: read
+
+# Shared with preview-deploy.yml, so a destroy waits for an in-flight deploy.
+concurrency:
+  group: preview-pr-${{ github.event.pull_request.number }}
+  cancel-in-progress: false
+
+jobs:
+  destroy:
+    if: github.event_name == 'pull_request' && github.event.action == 'closed'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      STACK_NAME: pr-${{ github.event.pull_request.number }}-${{ inputs.app }}
+    steps:
+      - uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+        with:
+          role-to-assume: arn:aws:iam::${{ inputs.aws-account-id }}:role/preview-${{ inputs.app }}-github-teardown
+          aws-region: ${{ inputs.aws-region }}
+
+      - name: Delete stack
+        env:
+          # DeleteStack is denied unless it passes the exec role.
+          EXEC_ROLE_ARN: arn:aws:iam::${{ inputs.aws-account-id }}:role/preview-${{ inputs.app }}-cfn-exec
+        run: |
+          set -euo pipefail
+          if ! status=$(aws cloudformation describe-stacks --stack-name "$STACK_NAME" \
+            --query 'Stacks[0].StackStatus' --output text 2>"$RUNNER_TEMP/err.txt"); then
+            if grep -q 'does not exist' "$RUNNER_TEMP/err.txt"; then
+              echo "No stack $STACK_NAME: nothing to delete."
+              exit 0
+            fi
+            cat "$RUNNER_TEMP/err.txt" >&2
+            exit 1
+          fi
+          echo "Deleting $STACK_NAME (status $status)."
+          aws cloudformation delete-stack --stack-name "$STACK_NAME" --role-arn "$EXEC_ROLE_ARN"
+          aws cloudformation wait stack-delete-complete --stack-name "$STACK_NAME"
