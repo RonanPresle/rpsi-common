@@ -36,7 +36,13 @@ concurrency:
 
 jobs:
   destroy:
-    if: github.event_name == 'pull_request' && github.event.action == 'closed'
+    # Fork and Dependabot PRs never had a stack and can't mint an OIDC token
+    # (same filter as the `classify` job in preview-deploy.yml).
+    if: >-
+      github.event_name == 'pull_request' &&
+      github.event.action == 'closed' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.user.login != 'dependabot[bot]'
     runs-on: ubuntu-latest
     permissions:
       contents: read

@@ -5,7 +5,7 @@ name: Preview deploy
 # opened, synchronize and reopened; see the README for the caller contract.
 #
 # Three jobs, in this order:
-# - changes: skips docs-only, fork and Dependabot pull requests. Holds no
+# - classify: skips docs-only, fork and Dependabot pull requests. Holds no
 #   credentials beyond a read-only GITHUB_TOKEN and runs no PR code.
 # - build: runs the PR's install, checks and synth and uploads cdk.out. It
 #   has no `id-token`, so PR code can never reach AWS.
@@ -57,7 +57,7 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  changes:
+  classify:
     # Fork and Dependabot PRs can't use the `preview` environment or OIDC
     # (Dependabot runs get a read-only token and no environment secrets), so
     # they are skipped. Skipped jobs report as passing.
@@ -89,8 +89,8 @@ jobs:
           fi
 
   build:
-    needs: changes
-    if: needs.changes.outputs.docs-only == 'false'
+    needs: classify
+    if: needs.classify.outputs.docs-only == 'false'
     runs-on: ubuntu-latest
     # No id-token: this job runs the PR's code.
     permissions:
@@ -139,7 +139,7 @@ jobs:
     # Matches the role trust policy (environment:preview). The URL is AppUrl.
     environment:
       name: preview
-      url: ${{ steps.outputs.outputs.url }}
+      url: ${{ steps.app-url.outputs.url }}
     env:
       STACK_NAME: pr-${{ github.event.pull_request.number }}-${{ inputs.app }}
     steps:
@@ -159,7 +159,7 @@ jobs:
       - run: cdk deploy "$STACK_NAME" --exclusively --app cdk.out --require-approval never --outputs-file "$RUNNER_TEMP/cdk-outputs.json"
 
       - name: Read AppUrl
-        id: outputs
+        id: app-url
         run: |
           set -euo pipefail
           echo "url=$(jq -r --arg s "$STACK_NAME" '.[$s].AppUrl // empty' "$RUNNER_TEMP/cdk-outputs.json")" >> "$GITHUB_OUTPUT"

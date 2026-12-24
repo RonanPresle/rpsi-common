@@ -70,7 +70,7 @@ Call it on `schedule` (`0 6 * * *`, 06:00 UTC) and `workflow_dispatch`, from the
 
 ### Concurrency
 
-Deploy and destroy set the workflow-level group `preview-pr-<n>` with `cancel-in-progress: false` themselves, so a destroy waits for an in-flight deploy and GitHub keeps only the newest pending run. Callers must not set a group with that name: the same group on the caller and the called workflow deadlocks.
+Deploy and destroy set the workflow-level group `preview-pr-<n>` with `cancel-in-progress: false` themselves, so a destroy waits for an in-flight deploy and GitHub keeps only the newest pending run. Callers must not set a group with that name: the same group on the caller and the called workflow deadlocks. GitHub keeps only the newest pending run per concurrency group, so a pending destroy can be replaced by a later pending deploy; the daily sweep is the backstop.
 
 ### What a consumer must set up
 
